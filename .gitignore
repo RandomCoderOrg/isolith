@@ -1,2 +1,4 @@
 /target
 /testdata/src
+/testdata/squashfs-src
+/dist

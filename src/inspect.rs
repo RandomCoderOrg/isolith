@@ -29,6 +29,7 @@ pub struct RootfsCandidate {
 
 #[derive(Debug, Serialize)]
 pub struct InspectReport {
+    pub schema_version: u32,
     pub volume: VolumeInfo,
     pub entries: usize,
     pub files: usize,
@@ -103,6 +104,7 @@ pub fn inspect(image: &mut IsoImage) -> Result<InspectReport> {
     }
 
     Ok(InspectReport {
+        schema_version: 1,
         volume,
         entries: entries.len(),
         files,

@@ -16,6 +16,7 @@ pub struct PlanMember {
 
 #[derive(Debug, Serialize)]
 pub struct Plan {
+    pub schema_version: u32,
     pub layout: String,
     pub architecture: String,
     pub distro: Option<String>,
@@ -104,6 +105,7 @@ pub fn plan(image: &mut IsoImage) -> Result<Plan> {
     }
 
     Ok(Plan {
+        schema_version: 1,
         layout,
         architecture: report.architecture,
         distro,

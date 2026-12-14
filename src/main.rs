@@ -1,9 +1,9 @@
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use isolith::{IsoImage, clean_path, inspect, plan};
+use isolith::{IsoImage, SessionSelection, clean_path, inspect, plan, squashfs};
 
 #[derive(Parser)]
 #[command(
@@ -12,6 +12,9 @@ use isolith::{IsoImage, clean_path, inspect, plan};
     about = "Userspace ISO image toolkit for uDroid and Termux"
 )]
 struct Cli {
+    /// Session view: all (default), active, or a zero-based session index.
+    #[arg(long, global = true, default_value = "all")]
+    session: String,
     #[command(subcommand)]
     command: Command,
 }
@@ -40,14 +43,44 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Extract one file from the image.
+    /// Extract one file or a directory subtree from the ISO.
     Extract {
         image: PathBuf,
         #[arg(long)]
         path: String,
-        /// Destination file, or '-' for stdout. Defaults to the member basename.
+        /// Destination path, or '-' for stdout. Defaults to the member basename.
         #[arg(long)]
         out: Option<String>,
+        #[arg(long)]
+        recursive: bool,
+    },
+    /// Inspect or extract a standalone SquashFS image.
+    Squashfs {
+        #[command(subcommand)]
+        command: SquashfsCommand,
+    },
+    /// Materialize the detected live rootfs from an ISO.
+    Install {
+        image: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        force: bool,
+        /// Allow an architecture mismatch (useful only for inspection).
+        #[arg(long)]
+        force_arch: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SquashfsCommand {
+    List { image: PathBuf },
+    Extract {
+        image: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
     },
 }
 
@@ -60,9 +93,10 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
+    let sessions = parse_session(&cli.session)?;
     match cli.command {
         Command::Inspect { image, json } => {
-            let mut image = IsoImage::open(image)?;
+            let mut image = IsoImage::open_with_sessions(image, sessions)?;
             let report = inspect(&mut image)?;
             if json {
                 print_json(&report)?;
@@ -76,18 +110,20 @@ fn run() -> Result<()> {
             path,
             recursive,
         } => {
-            let mut image = IsoImage::open(image)?;
+            let mut image = IsoImage::open_with_sessions(image, sessions)?;
             let mut entries = image.entries()?;
             if let Some(path) = path {
-                let path = clean_path(&path)?;
+                let path = clean_path(&path)?.to_ascii_lowercase();
                 entries.retain(|entry| {
-                    if entry.path == path {
+                    let candidate = entry.path.to_ascii_lowercase();
+                    if candidate == path {
                         return true;
                     }
-                    if !entry.path.starts_with(&format!("{path}/")) {
+                    let prefix = format!("{path}/");
+                    if !candidate.starts_with(&prefix) {
                         return false;
                     }
-                    recursive || !entry.path[path.len() + 1..].contains('/')
+                    recursive || !candidate[prefix.len()..].contains('/')
                 });
             }
             if json {
@@ -103,7 +139,7 @@ fn run() -> Result<()> {
             }
         }
         Command::Plan { image, json } => {
-            let mut image = IsoImage::open(image)?;
+            let mut image = IsoImage::open_with_sessions(image, sessions)?;
             let plan = plan(&mut image)?;
             if json {
                 print_json(&plan)?;
@@ -111,11 +147,16 @@ fn run() -> Result<()> {
                 print_plan(&plan);
             }
         }
-        Command::Extract { image, path, out } => {
-            let mut image = IsoImage::open(image)?;
+        Command::Extract {
+            image,
+            path,
+            out,
+            recursive,
+        } => {
+            let mut image = IsoImage::open_with_sessions(image, sessions)?;
             let found = image.find(&path)?;
-            if found.record.is_dir() {
-                bail!("{} is a directory; directory extraction is not implemented yet", found.path);
+            if found.record.is_dir() && !recursive {
+                bail!("{} is a directory; pass --recursive to extract the tree", found.path);
             }
             let destination = out.unwrap_or_else(|| {
                 found
@@ -126,32 +167,126 @@ fn run() -> Result<()> {
                     .to_string()
             });
             if destination == "-" {
+                if found.record.is_dir() {
+                    bail!("cannot write a directory tree to stdout");
+                }
                 let mut stdout = io::stdout().lock();
                 let bytes = image.copy_record(&found.record, &mut stdout)?;
                 stdout.flush()?;
                 eprintln!("isolith: wrote {bytes} bytes to stdout");
             } else {
-                let destination = PathBuf::from(destination);
-                if let Some(parent) = destination.parent() {
-                    if !parent.as_os_str().is_empty() {
-                        std::fs::create_dir_all(parent).with_context(|| {
-                            format!("could not create {}", parent.display())
-                        })?;
-                    }
-                }
-                let mut file = std::fs::File::create(&destination)
-                    .with_context(|| format!("could not create {}", destination.display()))?;
-                let bytes = image.copy_record(&found.record, &mut file)?;
-                file.flush()?;
+                let stats = image.extract(&found.path, Path::new(&destination), recursive)?;
                 eprintln!(
-                    "isolith: wrote {bytes} bytes from {} to {}",
-                    found.path,
-                    destination.display()
+                    "isolith: extracted {} files, {} directories, {} symlinks, {} bytes to {}",
+                    stats.files,
+                    stats.directories,
+                    stats.symlinks,
+                    stats.bytes,
+                    Path::new(&destination).display()
                 );
             }
         }
+        Command::Squashfs { command } => match command {
+            SquashfsCommand::List { image } => {
+                for entry in squashfs::list(&image)? {
+                    let kind = match entry.kind {
+                        squashfs::EntryKind::Directory => "d",
+                        squashfs::EntryKind::File => "f",
+                        squashfs::EntryKind::Symlink => "l",
+                        squashfs::EntryKind::Special => "?",
+                    };
+                    println!("{kind} {:>12} {}", entry.size, entry.path);
+                }
+            }
+            SquashfsCommand::Extract { image, out } => {
+                let stats = squashfs::extract(&image, &out)?;
+                eprintln!(
+                    "isolith: extracted {} files, {} directories, {} symlinks, {} whiteouts, skipped {}, {} bytes to {}",
+                    stats.files,
+                    stats.directories,
+                    stats.symlinks,
+                    stats.whiteouts,
+                    stats.skipped,
+                    stats.bytes,
+                    out.display()
+                );
+            }
+        },
+        Command::Install {
+            image,
+            out,
+            dry_run,
+            force,
+            force_arch,
+        } => {
+            let mut image = IsoImage::open_with_sessions(image, sessions)?;
+            let plan = plan(&mut image)?;
+            if dry_run {
+                print_plan(&plan);
+                return Ok(());
+            }
+            if plan.members.is_empty() {
+                bail!("the image has no extractable rootfs members");
+            }
+            if plan.members.iter().any(|member| member.role != "base" && member.role != "overlay" && member.role != "locale") {
+                bail!("this layout needs nested or disk-image extraction, which is not implemented yet");
+            }
+            let host = host_arch();
+            if plan.architecture != "unknown" && plan.architecture != host && !force_arch {
+                bail!(
+                    "image architecture {} does not match this host/device ({host}); pass --force-arch only for inspection",
+                    plan.architecture
+                );
+            }
+            if out.exists() && out.read_dir()?.next().is_some() && !force {
+                bail!("{} is not empty; pass --force to merge into it", out.display());
+            }
+            std::fs::create_dir_all(&out)?;
+            let parent = out.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+            for member in &plan.members {
+                let found = image.find(&member.path)?;
+                if found.record.is_dir() {
+                    bail!("plan member {} is a directory", member.path);
+                }
+                let mut temporary = tempfile::Builder::new()
+                    .prefix("isolith-member-")
+                    .tempfile_in(parent)
+                    .with_context(|| format!("could not create temporary file in {}", parent.display()))?;
+                eprintln!("isolith: extracting {} ({})", member.path, member.role);
+                let bytes = image.copy_record(&found.record, temporary.as_file_mut())?;
+                temporary.as_file_mut().flush()?;
+                let stats = squashfs::extract(temporary.path(), &out)
+                    .with_context(|| format!("could not materialize {}", member.path))?;
+                eprintln!(
+                    "isolith:   {} bytes archive, {} files, {} directories, {} symlinks, {} whiteouts, {} bytes written",
+                    bytes, stats.files, stats.directories, stats.symlinks, stats.whiteouts, stats.bytes
+                );
+            }
+            eprintln!("isolith: rootfs ready at {}", out.display());
+        }
     }
     Ok(())
+}
+
+fn parse_session(value: &str) -> Result<SessionSelection> {
+    match value.to_ascii_lowercase().as_str() {
+        "all" => Ok(SessionSelection::All),
+        "active" | "last" => Ok(SessionSelection::Active),
+        other => other
+            .parse::<usize>()
+            .map(SessionSelection::Index)
+            .with_context(|| format!("invalid session {value:?}; use all, active, or an index")),
+    }
+}
+
+fn host_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x86_64",
+        "x86" => "x86",
+        "arm" => "arm",
+        other => other,
+    }
 }
 
 fn print_json(value: &impl serde::Serialize) -> Result<()> {

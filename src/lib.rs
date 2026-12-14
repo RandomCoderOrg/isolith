@@ -6,7 +6,8 @@
 pub mod image;
 pub mod inspect;
 pub mod plan;
+pub mod squashfs;
 
-pub use image::{Entry, FoundEntry, IsoImage, clean_path};
+pub use image::{Entry, ExtractStats, FoundEntry, IsoImage, SessionSelection, clean_path};
 pub use inspect::{InspectReport, RootfsCandidate, VolumeInfo, inspect};
 pub use plan::{Plan, PlanMember, plan};
