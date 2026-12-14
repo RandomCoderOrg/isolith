@@ -51,7 +51,11 @@ isolith ext4 extract rootfs.img --out rootfs
 
 isolith install image.iso --out rootfs
 isolith install image.iso --out rootfs --dry-run
+isolith install image.iso --out rootfs --progress
 ```
+
+`--progress` prints extracted byte counts on stderr once per second, for
+front-ends that show a progress bar during a long extraction.
 
 Use `--session all|active|N` to choose how multi-session images are merged.
 `all` is the default; `active` shows only the final session.
@@ -76,7 +80,8 @@ Detected layouts:
   `minimal.squashfs` and locale/standard layers
 - `debian-live` — `live/filesystem.squashfs`
 - `fedora-live` — `LiveOS/squashfs.img` containing an ext4 rootfs
-- `opensuse-live` — `LiveOS/rootfs.img` ext4 disk image
+- `opensuse-live` — openSUSE `LiveOS/rootfs.img` ext4 disk image
+- `live-disk` — any other `LiveOS/rootfs.img` ext4 disk image
 - `archiso` — `arch/.../airootfs.sfs`
 
 `install` materializes supported SquashFS members, including layered casper

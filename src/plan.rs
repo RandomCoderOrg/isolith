@@ -41,6 +41,7 @@ pub fn plan(image: &mut IsoImage) -> Result<Plan> {
             .map(|path| path.as_str())
     };
 
+    let (distro, release) = describe(report.image_info.as_deref());
     let (layout, mut members, mut notes) = if report.install_sources.is_some() {
         ("casper-layered".to_string(), Vec::new(), Vec::new())
     } else if find("casper/filesystem.squashfs").is_some() {
@@ -64,14 +65,25 @@ pub fn plan(image: &mut IsoImage) -> Result<Plan> {
             ],
         )
     } else if let Some(path) = find("liveos/rootfs.img") {
-        (
-            "opensuse-live".to_string(),
-            vec![member(path, "disk-image", &sizes)],
-            vec![
-                "openSUSE live images use an ext4 disk image inside the ISO; install handles it."
-                    .into(),
-            ],
-        )
+        if distro.as_deref() == Some("openSUSE") {
+            (
+                "opensuse-live".to_string(),
+                vec![member(path, "disk-image", &sizes)],
+                vec![
+                    "openSUSE live images use an ext4 disk image inside the ISO; install handles it."
+                        .into(),
+                ],
+            )
+        } else {
+            (
+                "live-disk".to_string(),
+                vec![member(path, "disk-image", &sizes)],
+                vec![
+                    "Live image with an ext4 disk rootfs inside the ISO; install handles it."
+                        .into(),
+                ],
+            )
+        }
     } else if let Some(path) = find("airootfs.sfs") {
         (
             "archiso".to_string(),
@@ -97,7 +109,6 @@ pub fn plan(image: &mut IsoImage) -> Result<Plan> {
         }
     }
 
-    let (distro, release) = describe(report.image_info.as_deref());
     if report.architecture == "x86_64" || report.architecture == "x86" {
         notes.push(format!(
             "image architecture is {}; PRoot can only run it on a matching Android ABI",

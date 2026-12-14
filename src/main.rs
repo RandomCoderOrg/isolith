@@ -76,6 +76,9 @@ enum Command {
         /// Allow an architecture mismatch (useful only for inspection).
         #[arg(long)]
         force_arch: bool,
+        /// Emit periodic byte counts on stderr while extracting.
+        #[arg(long)]
+        progress: bool,
     },
 }
 
@@ -258,6 +261,7 @@ fn run() -> Result<()> {
             dry_run,
             force,
             force_arch,
+            progress,
         } => {
             let mut image = IsoImage::open_with_sessions(image, sessions)?;
             let plan = plan(&mut image)?;
@@ -290,17 +294,13 @@ fn run() -> Result<()> {
                 );
             }
             std::fs::create_dir_all(&out)?;
+            let _progress = progress.then(|| ProgressReporter::start(out.clone()));
             let parent = out
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
                 .unwrap_or_else(|| Path::new("."));
 
-            if plan.layout == "fedora-live" {
-                let member = plan
-                    .members
-                    .iter()
-                    .find(|member| member.role == "nested")
-                    .context("Fedora plan has no nested member")?;
+            if let Some(member) = plan.members.iter().find(|member| member.role == "nested") {
                 let found = image.find(&member.path)?;
                 let mut outer = tempfile::Builder::new()
                     .prefix("isolith-nested-")
@@ -315,18 +315,17 @@ fn run() -> Result<()> {
                 let stats = ext4::extract(inner.path(), &out)
                     .context("could not materialize the Fedora ext4 rootfs")?;
                 eprintln!(
-                    "isolith: fedora nested rootfs: {} files, {} directories, {} symlinks, {} bytes",
+                    "isolith: nested disk rootfs: {} files, {} directories, {} symlinks, {} bytes",
                     stats.files, stats.directories, stats.symlinks, stats.bytes
                 );
                 eprintln!("isolith: rootfs ready at {}", out.display());
                 return Ok(());
             }
-            if plan.layout == "opensuse-live" {
-                let member = plan
-                    .members
-                    .iter()
-                    .find(|member| member.role == "disk-image")
-                    .context("openSUSE plan has no disk-image member")?;
+            if let Some(member) = plan
+                .members
+                .iter()
+                .find(|member| member.role == "disk-image")
+            {
                 let found = image.find(&member.path)?;
                 let mut disk = tempfile::Builder::new()
                     .prefix("isolith-rootfs-")
@@ -336,7 +335,7 @@ fn run() -> Result<()> {
                 let stats = ext4::extract(disk.path(), &out)
                     .context("could not materialize the openSUSE ext4 rootfs")?;
                 eprintln!(
-                    "isolith: opensuse disk rootfs: {} files, {} directories, {} symlinks, {} bytes",
+                    "isolith: disk-image rootfs: {} files, {} directories, {} symlinks, {} bytes",
                     stats.files, stats.directories, stats.symlinks, stats.bytes
                 );
                 eprintln!("isolith: rootfs ready at {}", out.display());
@@ -372,6 +371,67 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+struct ProgressReporter {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ProgressReporter {
+    fn start(root: std::path::PathBuf) -> Self {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        let handle = std::thread::spawn(move || {
+            use std::sync::atomic::Ordering;
+            while !flag.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                if flag.load(Ordering::Relaxed) {
+                    break;
+                }
+                let bytes = directory_bytes(&root);
+                eprintln!("isolith: progress {bytes}");
+            }
+        });
+        Self {
+            stop,
+            handle: Some(handle),
+        }
+    }
+}
+
+impl Drop for ProgressReporter {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering;
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn directory_bytes(root: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(directory) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                stack.push(entry.path());
+            } else if let Ok(metadata) = entry.metadata() {
+                total = total.saturating_add(metadata.len());
+            }
+        }
+    }
+    total
 }
 
 fn parse_session(value: &str) -> Result<SessionSelection> {
