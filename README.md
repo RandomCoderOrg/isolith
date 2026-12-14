@@ -44,6 +44,7 @@ isolith extract image.iso --path .disk/info --out -
 isolith extract image.iso --path casper --out casper --recursive
 
 isolith squashfs list root.squashfs
+isolith squashfs list root.squashfs --json
 isolith squashfs extract root.squashfs --out rootfs
 
 isolith install image.iso --out rootfs

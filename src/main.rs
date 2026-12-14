@@ -78,6 +78,8 @@ enum Command {
 enum SquashfsCommand {
     List {
         image: PathBuf,
+        #[arg(long)]
+        json: bool,
     },
     Extract {
         image: PathBuf,
@@ -192,15 +194,20 @@ fn run() -> Result<()> {
             }
         }
         Command::Squashfs { command } => match command {
-            SquashfsCommand::List { image } => {
-                for entry in squashfs::list(&image)? {
-                    let kind = match entry.kind {
-                        squashfs::EntryKind::Directory => "d",
-                        squashfs::EntryKind::File => "f",
-                        squashfs::EntryKind::Symlink => "l",
-                        squashfs::EntryKind::Special => "?",
-                    };
-                    println!("{kind} {:>12} {}", entry.size, entry.path);
+            SquashfsCommand::List { image, json } => {
+                let entries = squashfs::list(&image)?;
+                if json {
+                    print_json(&entries)?;
+                } else {
+                    for entry in entries {
+                        let kind = match entry.kind {
+                            squashfs::EntryKind::Directory => "d",
+                            squashfs::EntryKind::File => "f",
+                            squashfs::EntryKind::Symlink => "l",
+                            squashfs::EntryKind::Special => "?",
+                        };
+                        println!("{kind} {:>12} {}", entry.size, entry.path);
+                    }
                 }
             }
             SquashfsCommand::Extract { image, out } => {
