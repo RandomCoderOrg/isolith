@@ -6,11 +6,12 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use ext4_view::{Ext4, FileType};
 
+use crate::fsutil::{ensure_directory, remove_non_directory, sanitize_relative};
 use crate::image::ExtractStats;
 
 pub fn extract(image: impl AsRef<Path>, destination: impl AsRef<Path>) -> Result<ExtractStats> {
@@ -74,7 +75,7 @@ fn walk(
         if relative.is_empty() || relative == "." || relative == ".." {
             continue;
         }
-        let relative = sanitize_relative(relative)?;
+        let relative = sanitize_relative(relative, "ext4")?;
         let target = destination.join(&relative);
         let metadata = entry
             .metadata()
@@ -157,55 +158,4 @@ fn walk(
         }
     }
     Ok(())
-}
-
-fn sanitize_relative(path: &str) -> Result<PathBuf> {
-    let mut clean = PathBuf::new();
-    for component in Path::new(path).components() {
-        match component {
-            Component::Normal(part) => clean.push(part),
-            Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                bail!("unsafe ext4 path component in {path}");
-            }
-        }
-    }
-    if clean.as_os_str().is_empty() {
-        bail!("empty ext4 output path");
-    }
-    Ok(clean)
-}
-
-fn ensure_directory(destination: &Path, relative: &Path) -> Result<()> {
-    let mut current = destination.to_path_buf();
-    for component in relative.components() {
-        let Component::Normal(part) = component else {
-            continue;
-        };
-        current.push(part);
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                bail!("refusing to traverse symlink {}", current.display());
-            }
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => bail!("{} is not a directory", current.display()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                fs::create_dir(&current)?;
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(())
-}
-
-fn remove_non_directory(path: &Path) -> Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_dir() => bail!("{} is a directory", path.display()),
-        Ok(_) => {
-            fs::remove_file(path)?;
-            Ok(())
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
-    }
 }

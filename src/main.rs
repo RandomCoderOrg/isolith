@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use isolith::{IsoImage, SessionSelection, clean_path, ext4, inspect, plan_with_source, squashfs};
+use isolith::{
+    ExtractStats, ImageFormat, IsoImage, SessionSelection, clean_path, detect, erofs, ext4,
+    inspect, plan_with_source, squashfs,
+};
 
 #[derive(Parser)]
 #[command(
@@ -68,6 +71,11 @@ enum Command {
         #[command(subcommand)]
         command: Ext4Command,
     },
+    /// Inspect or extract a standalone EROFS image.
+    Erofs {
+        #[command(subcommand)]
+        command: ErofsCommand,
+    },
     /// Materialize the detected live rootfs from an ISO.
     Install {
         image: PathBuf,
@@ -91,6 +99,15 @@ enum Command {
 
 #[derive(Subcommand)]
 enum Ext4Command {
+    Extract {
+        image: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum ErofsCommand {
     Extract {
         image: PathBuf,
         #[arg(long)]
@@ -235,6 +252,20 @@ fn run() -> Result<()> {
                 );
             }
         },
+        Command::Erofs { command } => match command {
+            ErofsCommand::Extract { image, out } => {
+                let stats = erofs::extract(&image, &out)?;
+                eprintln!(
+                    "isolith: extracted {} files, {} directories, {} symlinks, skipped {}, {} bytes to {}",
+                    stats.files,
+                    stats.directories,
+                    stats.symlinks,
+                    stats.skipped,
+                    stats.bytes,
+                    out.display()
+                );
+            }
+        },
         Command::Squashfs { command } => match command {
             SquashfsCommand::List { image, json } => {
                 let entries = squashfs::list(&image)?;
@@ -319,13 +350,25 @@ fn run() -> Result<()> {
                     .tempfile_in(parent)?;
                 image.copy_record(&found.record, outer.as_file_mut())?;
                 outer.as_file_mut().flush()?;
-                let inner = tempfile::Builder::new()
-                    .prefix("isolith-rootfs-")
-                    .tempfile_in(parent)?;
-                squashfs::extract_member(outer.path(), "LiveOS/rootfs.img", inner.path())
-                    .context("could not extract the Fedora disk image from squashfs")?;
-                let stats = ext4::extract(inner.path(), &out)
-                    .context("could not materialize the Fedora ext4 rootfs")?;
+                let stats = match detect(outer.path())? {
+                    ImageFormat::Erofs | ImageFormat::Ext4 => {
+                        extract_disk_image(outer.path(), &out)
+                            .context("could not materialize the Fedora disk rootfs")?
+                    }
+                    ImageFormat::Squashfs => {
+                        let inner = tempfile::Builder::new()
+                            .prefix("isolith-rootfs-")
+                            .tempfile_in(parent)?;
+                        squashfs::extract_member(outer.path(), "LiveOS/rootfs.img", inner.path())
+                            .context("could not extract the Fedora disk image from squashfs")?;
+                        extract_disk_image(inner.path(), &out)
+                            .context("could not materialize the Fedora disk rootfs")?
+                    }
+                    ImageFormat::Unknown => bail!(
+                        "{} does not contain a supported Fedora rootfs image",
+                        member.path
+                    ),
+                };
                 eprintln!(
                     "isolith: nested disk rootfs: {} files, {} directories, {} symlinks, {} bytes",
                     stats.files, stats.directories, stats.symlinks, stats.bytes
@@ -344,8 +387,8 @@ fn run() -> Result<()> {
                     .tempfile_in(parent)?;
                 image.copy_record(&found.record, disk.as_file_mut())?;
                 disk.as_file_mut().flush()?;
-                let stats = ext4::extract(disk.path(), &out)
-                    .context("could not materialize the openSUSE ext4 rootfs")?;
+                let stats = extract_disk_image(disk.path(), &out)
+                    .context("could not materialize the openSUSE disk rootfs")?;
                 eprintln!(
                     "isolith: disk-image rootfs: {} files, {} directories, {} symlinks, {} bytes",
                     stats.files, stats.directories, stats.symlinks, stats.bytes
@@ -383,6 +426,21 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn extract_disk_image(image: &Path, out: &Path) -> Result<ExtractStats> {
+    match detect(image)? {
+        ImageFormat::Ext4 => ext4::extract(image, out),
+        ImageFormat::Erofs => erofs::extract(image, out),
+        ImageFormat::Squashfs => bail!(
+            "{} is a SquashFS image, which needs an inner member path",
+            image.display()
+        ),
+        ImageFormat::Unknown => bail!(
+            "{} is not a recognized ext4 or EROFS disk image",
+            image.display()
+        ),
+    }
 }
 
 struct ProgressReporter {

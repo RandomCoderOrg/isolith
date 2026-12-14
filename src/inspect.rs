@@ -145,7 +145,7 @@ fn candidate_kind(path: &str) -> Option<&'static str> {
         return Some("erofs");
     }
     if lower.ends_with("liveos/squashfs.img") {
-        return Some("nested-squashfs");
+        return Some("nested-image");
     }
     if lower.ends_with("liveos/rootfs.img") || lower.ends_with("rootfs.img") {
         return Some("disk-image");

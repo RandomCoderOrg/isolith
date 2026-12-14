@@ -68,7 +68,7 @@ pub fn plan_with_source(image: &mut IsoImage, source: Option<&str>) -> Result<Pl
             "fedora-live".to_string(),
             vec![member(path, "nested", &sizes)],
             vec![
-                "Fedora live images use a squashfs containing an ext4 rootfs; install handles the nested image.".into(),
+                "Fedora live images use a squashfs or EROFS image containing the rootfs; install handles both.".into(),
             ],
         )
     } else if let Some(path) = find("liveos/rootfs.img") {

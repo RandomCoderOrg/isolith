@@ -49,6 +49,7 @@ isolith squashfs list root.squashfs --json
 isolith squashfs extract root.squashfs --out rootfs
 
 isolith ext4 extract rootfs.img --out rootfs
+isolith erofs extract rootfs.img --out rootfs
 
 isolith install image.iso --out rootfs
 isolith install image.iso --out rootfs --dry-run
@@ -84,13 +85,15 @@ Detected layouts:
 - `casper-layered` — Ubuntu 26.04+ `install-sources.yaml` with
   `minimal.squashfs` and locale/standard layers
 - `debian-live` — `live/filesystem.squashfs`
-- `fedora-live` — `LiveOS/squashfs.img` containing an ext4 rootfs
+- `fedora-live` — `LiveOS/squashfs.img`, either SquashFS containing an ext4
+  rootfs or an EROFS filesystem (Fedora 43+)
 - `opensuse-live` — openSUSE `LiveOS/rootfs.img` ext4 disk image
 - `live-disk` — any other `LiveOS/rootfs.img` ext4 disk image
 - `archiso` — `arch/.../airootfs.sfs`
 
 `install` materializes supported SquashFS members, including layered casper
-images, Fedora nested `squashfs.img` → ext4, and openSUSE ext4 disk images.
+images, Fedora nested `squashfs.img` → ext4, Fedora EROFS live images, and
+openSUSE ext4/EROFS disk images.
 UDF-only media and installer-only images are still detected as unsupported
 instead of producing a broken rootfs.
 

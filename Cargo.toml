@@ -12,6 +12,8 @@ clap = { version = "4.5", features = ["derive"] }
 iso9660-forensic-core = "0.2"
 backhand = { version = "0.25.5", default-features = false, features = ["xz", "xz-static", "gzip", "zstd", "lz4", "error-strings"] }
 ext4-view = { version = "1.0.0", features = ["std"] }
+rust-fs-core = { version = "0", features = ["layers"] }
+rust-fs-erofs = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
