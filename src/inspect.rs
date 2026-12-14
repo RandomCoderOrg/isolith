@@ -86,7 +86,9 @@ pub fn inspect(image: &mut IsoImage) -> Result<InspectReport> {
             let lower = entry.path.to_ascii_lowercase();
             !entry.directory
                 && (lower.starts_with("efi/boot/") || lower.starts_with("boot/"))
-                && (lower.ends_with(".efi") || lower.ends_with("vmlinuz") || lower.ends_with("initrd"))
+                && (lower.ends_with(".efi")
+                    || lower.ends_with("vmlinuz")
+                    || lower.ends_with("initrd"))
         })
         .map(|entry| entry.path.clone())
         .collect::<Vec<_>>();
@@ -97,7 +99,8 @@ pub fn inspect(image: &mut IsoImage) -> Result<InspectReport> {
         warnings.push("no Rock Ridge or Joliet extensions; names are raw ISO9660".into());
     }
     if rootfs_candidates.is_empty() {
-        warnings.push("no live rootfs candidate found (installer-only or unsupported layout)".into());
+        warnings
+            .push("no live rootfs candidate found (installer-only or unsupported layout)".into());
     }
     if architecture == "unknown" {
         warnings.push("could not determine the image architecture".into());
@@ -126,7 +129,9 @@ fn read_text(image: &mut IsoImage, path: &str, limit: u64) -> Option<String> {
 }
 
 fn read_install_sources(image: &mut IsoImage) -> Option<Value> {
-    let bytes = image.read_small("casper/install-sources.yaml", 512 * 1024).ok()?;
+    let bytes = image
+        .read_small("casper/install-sources.yaml", 512 * 1024)
+        .ok()?;
     let yaml = serde_yaml::from_slice::<serde_yaml::Value>(&bytes).ok()?;
     serde_json::to_value(yaml).ok()
 }
@@ -194,7 +199,12 @@ fn detect_architecture(
             return Ok("x86".into());
         }
     }
-    for path in ["casper/vmlinuz", "live/vmlinuz", "boot/vmlinuz", "isolinux/vmlinuz"] {
+    for path in [
+        "casper/vmlinuz",
+        "live/vmlinuz",
+        "boot/vmlinuz",
+        "isolinux/vmlinuz",
+    ] {
         if paths.iter().any(|candidate| candidate == path) {
             if let Ok(bytes) = image.read_small(path, 256 * 1024) {
                 if let Some(arch) = arch_from_binary(&bytes) {
@@ -218,7 +228,8 @@ fn arch_from_binary(bytes: &[u8]) -> Option<&'static str> {
         };
     }
     if bytes.len() >= 64 && &bytes[..2] == b"MZ" {
-        let offset = u32::from_le_bytes([bytes[0x3c], bytes[0x3d], bytes[0x3e], bytes[0x3f]]) as usize;
+        let offset =
+            u32::from_le_bytes([bytes[0x3c], bytes[0x3d], bytes[0x3e], bytes[0x3f]]) as usize;
         if offset + 6 <= bytes.len() && &bytes[offset..offset + 4] == b"PE\0\0" {
             let machine = u16::from_le_bytes([bytes[offset + 4], bytes[offset + 5]]);
             return match machine {

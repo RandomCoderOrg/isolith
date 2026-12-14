@@ -67,13 +67,10 @@ impl IsoImage {
         Self::open_with_sessions(path, SessionSelection::All)
     }
 
-    pub fn open_with_sessions(
-        path: impl AsRef<Path>,
-        sessions: SessionSelection,
-    ) -> Result<Self> {
+    pub fn open_with_sessions(path: impl AsRef<Path>, sessions: SessionSelection) -> Result<Self> {
         let path = path.as_ref();
-        let file = File::open(path)
-            .with_context(|| format!("could not open {}", path.display()))?;
+        let file =
+            File::open(path).with_context(|| format!("could not open {}", path.display()))?;
         let reader = IsoReader::open(file)
             .with_context(|| format!("could not read ISO image {}", path.display()))?;
         let joliet = reader.has_joliet();
@@ -222,9 +219,12 @@ impl IsoImage {
         for pvd_lba in self.reader.session_pvd_lbas.clone() {
             let mut root = None;
             for offset in 0..8u64 {
-                let sector = self.reader.read_sector_raw(pvd_lba + offset).with_context(|| {
-                    format!("could not read session descriptor at {pvd_lba}+{offset}")
-                })?;
+                let sector = self
+                    .reader
+                    .read_sector_raw(pvd_lba + offset)
+                    .with_context(|| {
+                        format!("could not read session descriptor at {pvd_lba}+{offset}")
+                    })?;
                 if &sector[1..6] != b"CD001" {
                     break;
                 }
@@ -265,7 +265,11 @@ impl IsoImage {
             (cleaned, record)
         };
         let entry = entry_from_record(path.clone(), &record);
-        Ok(FoundEntry { path, record, entry })
+        Ok(FoundEntry {
+            path,
+            record,
+            entry,
+        })
     }
 
     /// Stream a file's extents into `out`, never loading the whole file.
@@ -274,8 +278,8 @@ impl IsoImage {
             bail!("entry is a directory");
         }
         let mut written = 0u64;
-        let extents = std::iter::once((record.lba, record.size))
-            .chain(record.extra_extents.iter().copied());
+        let extents =
+            std::iter::once((record.lba, record.size)).chain(record.extra_extents.iter().copied());
         for (lba, size) in extents {
             let mut remaining = u64::from(size);
             let mut sector = u64::from(lba);
@@ -309,7 +313,12 @@ impl IsoImage {
     }
 
     /// Extract one file, or a directory subtree when `recursive` is true.
-    pub fn extract(&mut self, path: &str, destination: &Path, recursive: bool) -> Result<ExtractStats> {
+    pub fn extract(
+        &mut self,
+        path: &str,
+        destination: &Path,
+        recursive: bool,
+    ) -> Result<ExtractStats> {
         let found = self.find(path)?;
         if !found.record.is_dir() {
             let name = destination
@@ -384,7 +393,10 @@ impl IsoImage {
             let relative = sanitize_relative(relative)?;
             let target = destination.join(&relative);
             if record.is_dir() {
-                ensure_directory(destination, relative.parent().unwrap_or_else(|| Path::new("")))?;
+                ensure_directory(
+                    destination,
+                    relative.parent().unwrap_or_else(|| Path::new("")),
+                )?;
                 match fs::symlink_metadata(&target) {
                     Ok(metadata) if metadata.file_type().is_symlink() => {
                         bail!("refusing to traverse symlink {}", target.display());
@@ -403,7 +415,10 @@ impl IsoImage {
                 }
                 stats.directories += 1;
             } else {
-                ensure_directory(destination, relative.parent().unwrap_or_else(|| Path::new("")))?;
+                ensure_directory(
+                    destination,
+                    relative.parent().unwrap_or_else(|| Path::new("")),
+                )?;
                 remove_non_directory(&target)?;
                 if let Some(link) = rock_ridge::symlink_target(&record.system_use) {
                     std::os::unix::fs::symlink(&link, &target)?;
@@ -415,7 +430,8 @@ impl IsoImage {
                         .truncate(true)
                         .open(&target)?;
                     let bytes = self.copy_record(&record, &mut output)?;
-                    if let Some(mode) = rock_ridge::posix_attrs(&record.system_use).map(|a| a.mode) {
+                    if let Some(mode) = rock_ridge::posix_attrs(&record.system_use).map(|a| a.mode)
+                    {
                         fs::set_permissions(&target, fs::Permissions::from_mode(mode & 0o7777))?;
                     }
                     stats.files += 1;
@@ -476,7 +492,15 @@ fn walk_joliet<R: Read + Seek>(
         };
         if record.is_dir() {
             out.push((path.clone(), record.clone()));
-            walk_joliet(reader, record.lba, record.size, &path, depth + 1, out, visited)?;
+            walk_joliet(
+                reader,
+                record.lba,
+                record.size,
+                &path,
+                depth + 1,
+                out,
+                visited,
+            )?;
         } else {
             out.push((path, record));
         }

@@ -15,7 +15,9 @@ fn inspects_fixture_metadata_and_architecture() {
     assert_eq!(report.architecture, "arm64");
     assert!(report.entries >= 4);
     assert!(report.rootfs_candidates.iter().any(|candidate| {
-        candidate.path.eq_ignore_ascii_case("casper/minimal.squashfs")
+        candidate
+            .path
+            .eq_ignore_ascii_case("casper/minimal.squashfs")
     }));
 }
 
@@ -24,7 +26,9 @@ fn extracts_member_bytes() {
     let mut image = IsoImage::open(fixture()).expect("open fixture");
     let found = image.find("casper/minimal.squashfs").expect("find member");
     let mut data = Vec::new();
-    image.copy_record(&found.record, &mut data).expect("copy member");
+    image
+        .copy_record(&found.record, &mut data)
+        .expect("copy member");
     assert_eq!(data, b"ISOLITH-TEST-ROOTFS");
 }
 
@@ -42,7 +46,9 @@ fn plans_layered_casper_image() {
 fn extracts_directory_tree_with_modes() {
     let mut image = IsoImage::open(fixture()).expect("open fixture");
     let temp = tempfile::tempdir().expect("tempdir");
-    let stats = image.extract("casper", temp.path(), true).expect("extract tree");
+    let stats = image
+        .extract("casper", temp.path(), true)
+        .expect("extract tree");
     assert!(stats.files >= 2);
     assert_eq!(
         std::fs::read(temp.path().join("minimal.squashfs")).unwrap(),
@@ -55,7 +61,10 @@ fn extracts_directory_tree_with_modes() {
 fn rejects_path_traversal() {
     assert!(clean_path("../etc/passwd").is_err());
     assert!(clean_path("casper/../../etc/passwd").is_err());
-    assert_eq!(clean_path("/casper//minimal.squashfs").unwrap(), "casper/minimal.squashfs");
+    assert_eq!(
+        clean_path("/casper//minimal.squashfs").unwrap(),
+        "casper/minimal.squashfs"
+    );
 }
 
 #[test]
@@ -66,7 +75,10 @@ fn real_iso_smoke_test_when_requested() {
     let mut image = IsoImage::open(path).expect("open real ISO");
     let report = inspect(&mut image).expect("inspect real ISO");
     assert!(report.entries > 100, "expected a populated image");
-    assert_ne!(report.architecture, "unknown", "architecture should be detected");
+    assert_ne!(
+        report.architecture, "unknown",
+        "architecture should be detected"
+    );
     assert!(
         !report.rootfs_candidates.is_empty(),
         "expected a live rootfs candidate"

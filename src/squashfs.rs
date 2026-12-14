@@ -125,8 +125,11 @@ pub fn extract(image: impl AsRef<Path>, destination: impl AsRef<Path>) -> Result
                 let bytes = io::copy(&mut reader, &mut output)
                     .with_context(|| format!("could not extract {}", relative.display()))?;
                 drop(output);
-                fs::set_permissions(&path, fs::Permissions::from_mode(mode(node.header.permissions)))
-                    .with_context(|| format!("could not set mode on {}", path.display()))?;
+                fs::set_permissions(
+                    &path,
+                    fs::Permissions::from_mode(mode(node.header.permissions)),
+                )
+                .with_context(|| format!("could not set mode on {}", path.display()))?;
                 stats.files += 1;
                 stats.bytes += bytes;
             }
@@ -174,7 +177,9 @@ fn relative_path(path: &Path) -> Result<PathBuf> {
     for component in path.components() {
         match component {
             Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
-            Component::ParentDir => bail!("SquashFS entry escapes the destination: {}", path.display()),
+            Component::ParentDir => {
+                bail!("SquashFS entry escapes the destination: {}", path.display())
+            }
             Component::Normal(part) => clean.push(part),
         }
     }

@@ -76,7 +76,9 @@ enum Command {
 
 #[derive(Subcommand)]
 enum SquashfsCommand {
-    List { image: PathBuf },
+    List {
+        image: PathBuf,
+    },
     Extract {
         image: PathBuf,
         #[arg(long)]
@@ -156,7 +158,10 @@ fn run() -> Result<()> {
             let mut image = IsoImage::open_with_sessions(image, sessions)?;
             let found = image.find(&path)?;
             if found.record.is_dir() && !recursive {
-                bail!("{} is a directory; pass --recursive to extract the tree", found.path);
+                bail!(
+                    "{} is a directory; pass --recursive to extract the tree",
+                    found.path
+                );
             }
             let destination = out.unwrap_or_else(|| {
                 found
@@ -228,8 +233,12 @@ fn run() -> Result<()> {
             if plan.members.is_empty() {
                 bail!("the image has no extractable rootfs members");
             }
-            if plan.members.iter().any(|member| member.role != "base" && member.role != "overlay" && member.role != "locale") {
-                bail!("this layout needs nested or disk-image extraction, which is not implemented yet");
+            if plan.members.iter().any(|member| {
+                member.role != "base" && member.role != "overlay" && member.role != "locale"
+            }) {
+                bail!(
+                    "this layout needs nested or disk-image extraction, which is not implemented yet"
+                );
             }
             let host = host_arch();
             if plan.architecture != "unknown" && plan.architecture != host && !force_arch {
@@ -239,10 +248,16 @@ fn run() -> Result<()> {
                 );
             }
             if out.exists() && out.read_dir()?.next().is_some() && !force {
-                bail!("{} is not empty; pass --force to merge into it", out.display());
+                bail!(
+                    "{} is not empty; pass --force to merge into it",
+                    out.display()
+                );
             }
             std::fs::create_dir_all(&out)?;
-            let parent = out.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+            let parent = out
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
             for member in &plan.members {
                 let found = image.find(&member.path)?;
                 if found.record.is_dir() {
@@ -251,7 +266,9 @@ fn run() -> Result<()> {
                 let mut temporary = tempfile::Builder::new()
                     .prefix("isolith-member-")
                     .tempfile_in(parent)
-                    .with_context(|| format!("could not create temporary file in {}", parent.display()))?;
+                    .with_context(|| {
+                        format!("could not create temporary file in {}", parent.display())
+                    })?;
                 eprintln!("isolith: extracting {} ({})", member.path, member.role);
                 let bytes = image.copy_record(&found.record, temporary.as_file_mut())?;
                 temporary.as_file_mut().flush()?;
@@ -259,7 +276,12 @@ fn run() -> Result<()> {
                     .with_context(|| format!("could not materialize {}", member.path))?;
                 eprintln!(
                     "isolith:   {} bytes archive, {} files, {} directories, {} symlinks, {} whiteouts, {} bytes written",
-                    bytes, stats.files, stats.directories, stats.symlinks, stats.whiteouts, stats.bytes
+                    bytes,
+                    stats.files,
+                    stats.directories,
+                    stats.symlinks,
+                    stats.whiteouts,
+                    stats.bytes
                 );
             }
             eprintln!("isolith: rootfs ready at {}", out.display());

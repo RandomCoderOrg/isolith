@@ -75,7 +75,10 @@ pub fn plan(image: &mut IsoImage) -> Result<Plan> {
         (
             "archiso".to_string(),
             vec![member(path, "base", &sizes)],
-            vec!["Arch ISO images are x86_64 only in practice; the plan still needs an ABI check.".into()],
+            vec![
+                "Arch ISO images are x86_64 only in practice; the plan still needs an ABI check."
+                    .into(),
+            ],
         )
     } else {
         (
@@ -155,7 +158,12 @@ fn casper_members(
         members.push(PlanMember {
             path: path.clone(),
             size,
-            role: if members.is_empty() { "base" } else { "overlay" }.into(),
+            role: if members.is_empty() {
+                "base"
+            } else {
+                "overlay"
+            }
+            .into(),
         });
     } else {
         notes.push(format!("selected source {path} is missing from the image"));
@@ -187,11 +195,7 @@ fn casper_members(
     members
 }
 
-fn member(
-    path: &str,
-    role: &str,
-    sizes: &std::collections::HashMap<String, u64>,
-) -> PlanMember {
+fn member(path: &str, role: &str, sizes: &std::collections::HashMap<String, u64>) -> PlanMember {
     PlanMember {
         path: path.to_string(),
         size: sizes.get(&path.to_ascii_lowercase()).copied().unwrap_or(0),
@@ -216,7 +220,10 @@ fn describe(info: Option<&str>) -> (Option<String>, Option<String>) {
         "Alpine",
     ]
     .into_iter()
-    .find(|name| info.to_ascii_lowercase().starts_with(&name.to_ascii_lowercase()))
+    .find(|name| {
+        info.to_ascii_lowercase()
+            .starts_with(&name.to_ascii_lowercase())
+    })
     .map(str::to_string);
     let release = distro.as_ref().and_then(|distro| {
         let rest = info.strip_prefix(distro)?.trim();
