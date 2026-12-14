@@ -47,6 +47,8 @@ isolith squashfs list root.squashfs
 isolith squashfs list root.squashfs --json
 isolith squashfs extract root.squashfs --out rootfs
 
+isolith ext4 extract rootfs.img --out rootfs
+
 isolith install image.iso --out rootfs
 isolith install image.iso --out rootfs --dry-run
 ```
@@ -73,13 +75,14 @@ Detected layouts:
 - `casper-layered` — Ubuntu 26.04+ `install-sources.yaml` with
   `minimal.squashfs` and locale/standard layers
 - `debian-live` — `live/filesystem.squashfs`
-- `fedora-live` — `LiveOS/squashfs.img` (nested ext4 extraction pending)
-- `opensuse-live` — `LiveOS/rootfs.img` (disk-image extraction pending)
+- `fedora-live` — `LiveOS/squashfs.img` containing an ext4 rootfs
+- `opensuse-live` — `LiveOS/rootfs.img` ext4 disk image
 - `archiso` — `arch/.../airootfs.sfs`
 
 `install` materializes supported SquashFS members, including layered casper
-images. Nested ext4/disk-image layouts fail with a precise message instead of
-silently producing a broken rootfs.
+images, Fedora nested `squashfs.img` → ext4, and openSUSE ext4 disk images.
+UDF-only media and installer-only images are still detected as unsupported
+instead of producing a broken rootfs.
 
 Multi-session images are merged, because the active session of an official ISO
 can be a small package update while the install tree lives in an earlier
@@ -135,8 +138,9 @@ English locale layer:
 ```
 
 The tool was also cross-compiled and run on a physical Pixel (arm64 Android):
-`inspect`, `ls`, `plan`, `squashfs extract`, and a full `install` from a small
-generated ISO all succeeded through the Android linker.
+`inspect`, `ls`, `plan`, `squashfs extract`, `ext4 extract`, and full `install`
+runs for casper, nested Fedora, and openSUSE fixtures all succeeded through the
+Android linker.
 
 The resulting Ubuntu tree was chrooted in an arm64 Linux container:
 

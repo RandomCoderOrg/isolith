@@ -60,7 +60,7 @@ pub fn plan(image: &mut IsoImage) -> Result<Plan> {
             "fedora-live".to_string(),
             vec![member(path, "nested", &sizes)],
             vec![
-                "Fedora live images use a squashfs containing an ext4 rootfs; nested extraction is not implemented yet.".into(),
+                "Fedora live images use a squashfs containing an ext4 rootfs; install handles the nested image.".into(),
             ],
         )
     } else if let Some(path) = find("liveos/rootfs.img") {
@@ -68,7 +68,8 @@ pub fn plan(image: &mut IsoImage) -> Result<Plan> {
             "opensuse-live".to_string(),
             vec![member(path, "disk-image", &sizes)],
             vec![
-                "openSUSE live images use a disk image inside the ISO; disk-image extraction is not implemented yet.".into(),
+                "openSUSE live images use an ext4 disk image inside the ISO; install handles it."
+                    .into(),
             ],
         )
     } else if let Some(path) = find("airootfs.sfs") {

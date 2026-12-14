@@ -3,6 +3,7 @@
 //! The library is deliberately free of Android and CLI details so the same
 //! parser can back the `isolith` binary on Termux and the uDroid Android app.
 
+pub mod ext4;
 pub mod image;
 pub mod inspect;
 pub mod plan;

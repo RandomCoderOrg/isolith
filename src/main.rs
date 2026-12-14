@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use isolith::{IsoImage, SessionSelection, clean_path, inspect, plan, squashfs};
+use isolith::{IsoImage, SessionSelection, clean_path, ext4, inspect, plan, squashfs};
 
 #[derive(Parser)]
 #[command(
@@ -59,6 +59,11 @@ enum Command {
         #[command(subcommand)]
         command: SquashfsCommand,
     },
+    /// Inspect or extract a standalone ext4 disk image.
+    Ext4 {
+        #[command(subcommand)]
+        command: Ext4Command,
+    },
     /// Materialize the detected live rootfs from an ISO.
     Install {
         image: PathBuf,
@@ -71,6 +76,15 @@ enum Command {
         /// Allow an architecture mismatch (useful only for inspection).
         #[arg(long)]
         force_arch: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum Ext4Command {
+    Extract {
+        image: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
     },
 }
 
@@ -193,6 +207,20 @@ fn run() -> Result<()> {
                 );
             }
         }
+        Command::Ext4 { command } => match command {
+            Ext4Command::Extract { image, out } => {
+                let stats = isolith::ext4::extract(&image, &out)?;
+                eprintln!(
+                    "isolith: extracted {} files, {} directories, {} symlinks, skipped {}, {} bytes to {}",
+                    stats.files,
+                    stats.directories,
+                    stats.symlinks,
+                    stats.skipped,
+                    stats.bytes,
+                    out.display()
+                );
+            }
+        },
         Command::Squashfs { command } => match command {
             SquashfsCommand::List { image, json } => {
                 let entries = squashfs::list(&image)?;
@@ -241,11 +269,12 @@ fn run() -> Result<()> {
                 bail!("the image has no extractable rootfs members");
             }
             if plan.members.iter().any(|member| {
-                member.role != "base" && member.role != "overlay" && member.role != "locale"
+                !matches!(
+                    member.role.as_str(),
+                    "base" | "overlay" | "locale" | "nested" | "disk-image"
+                )
             }) {
-                bail!(
-                    "this layout needs nested or disk-image extraction, which is not implemented yet"
-                );
+                bail!("the image contains a rootfs role that isolith cannot materialize yet");
             }
             let host = host_arch();
             if plan.architecture != "unknown" && plan.architecture != host && !force_arch {
@@ -265,6 +294,54 @@ fn run() -> Result<()> {
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
                 .unwrap_or_else(|| Path::new("."));
+
+            if plan.layout == "fedora-live" {
+                let member = plan
+                    .members
+                    .iter()
+                    .find(|member| member.role == "nested")
+                    .context("Fedora plan has no nested member")?;
+                let found = image.find(&member.path)?;
+                let mut outer = tempfile::Builder::new()
+                    .prefix("isolith-nested-")
+                    .tempfile_in(parent)?;
+                image.copy_record(&found.record, outer.as_file_mut())?;
+                outer.as_file_mut().flush()?;
+                let inner = tempfile::Builder::new()
+                    .prefix("isolith-rootfs-")
+                    .tempfile_in(parent)?;
+                squashfs::extract_member(outer.path(), "LiveOS/rootfs.img", inner.path())
+                    .context("could not extract the Fedora disk image from squashfs")?;
+                let stats = ext4::extract(inner.path(), &out)
+                    .context("could not materialize the Fedora ext4 rootfs")?;
+                eprintln!(
+                    "isolith: fedora nested rootfs: {} files, {} directories, {} symlinks, {} bytes",
+                    stats.files, stats.directories, stats.symlinks, stats.bytes
+                );
+                eprintln!("isolith: rootfs ready at {}", out.display());
+                return Ok(());
+            }
+            if plan.layout == "opensuse-live" {
+                let member = plan
+                    .members
+                    .iter()
+                    .find(|member| member.role == "disk-image")
+                    .context("openSUSE plan has no disk-image member")?;
+                let found = image.find(&member.path)?;
+                let mut disk = tempfile::Builder::new()
+                    .prefix("isolith-rootfs-")
+                    .tempfile_in(parent)?;
+                image.copy_record(&found.record, disk.as_file_mut())?;
+                disk.as_file_mut().flush()?;
+                let stats = ext4::extract(disk.path(), &out)
+                    .context("could not materialize the openSUSE ext4 rootfs")?;
+                eprintln!(
+                    "isolith: opensuse disk rootfs: {} files, {} directories, {} symlinks, {} bytes",
+                    stats.files, stats.directories, stats.symlinks, stats.bytes
+                );
+                eprintln!("isolith: rootfs ready at {}", out.display());
+                return Ok(());
+            }
             for member in &plan.members {
                 let found = image.find(&member.path)?;
                 if found.record.is_dir() {

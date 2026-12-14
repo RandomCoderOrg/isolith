@@ -66,6 +66,39 @@ pub fn list(image: impl AsRef<Path>) -> Result<Vec<SquashEntry>> {
     Ok(entries)
 }
 
+/// Extract one file from a SquashFS image, for nested `LiveOS/rootfs.img`
+/// layouts.
+pub fn extract_member(
+    image: impl AsRef<Path>,
+    member: &str,
+    output: impl AsRef<Path>,
+) -> Result<u64> {
+    let image = image.as_ref();
+    let file = File::open(image).with_context(|| format!("could not open {}", image.display()))?;
+    let filesystem = FilesystemReader::from_reader(BufReader::new(file))
+        .with_context(|| format!("could not read SquashFS {}", image.display()))?;
+    let wanted = member.trim_start_matches('/');
+    for node in filesystem.files() {
+        let relative = relative_path(&node.fullpath)?;
+        if !relative
+            .to_string_lossy()
+            .trim_start_matches('/')
+            .eq_ignore_ascii_case(wanted)
+        {
+            continue;
+        }
+        let InnerNode::File(file) = &node.inner else {
+            bail!("{member} is not a regular file");
+        };
+        let mut reader = filesystem.file(file).reader_checked()?;
+        let mut output = File::create(output.as_ref())
+            .with_context(|| format!("could not create {}", output.as_ref().display()))?;
+        return io::copy(&mut reader, &mut output)
+            .with_context(|| format!("could not extract {member}"));
+    }
+    bail!("{member} was not found in {}", image.display())
+}
+
 pub fn extract(image: impl AsRef<Path>, destination: impl AsRef<Path>) -> Result<ExtractStats> {
     let image = image.as_ref();
     let destination = destination.as_ref();
