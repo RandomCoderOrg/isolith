@@ -134,7 +134,11 @@ English locale layer:
 3,924 files, 163 directories, 16 symlinks, 3,900 whiteouts
 ```
 
-The resulting tree was chrooted in an arm64 Linux container:
+The tool was also cross-compiled and run on a physical Pixel (arm64 Android):
+`inspect`, `ls`, `plan`, `squashfs extract`, and a full `install` from a small
+generated ISO all succeeded through the Android linker.
+
+The resulting Ubuntu tree was chrooted in an arm64 Linux container:
 
 ```
 chroot rootfs /bin/true          -> OK
