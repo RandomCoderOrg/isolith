@@ -1,9 +1,13 @@
 use std::path::PathBuf;
 
-use isolith::{IsoImage, clean_path, inspect, plan};
+use isolith::{IsoImage, clean_path, inspect, plan, plan_with_source};
 
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/tiny.iso")
+}
+
+fn layered_fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/layered-install.iso")
 }
 
 #[test]
@@ -83,4 +87,39 @@ fn real_iso_smoke_test_when_requested() {
         !report.rootfs_candidates.is_empty(),
         "expected a live rootfs candidate"
     );
+}
+
+#[test]
+fn selects_full_layered_install_source() {
+    let mut image = IsoImage::open(layered_fixture()).expect("open layered fixture");
+    let full = plan_with_source(&mut image, Some("desktop-full")).expect("plan full source");
+    assert_eq!(full.source.as_deref(), Some("desktop-full"));
+    let paths = full
+        .members
+        .iter()
+        .map(|member| (member.path.as_str(), member.role.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        paths,
+        vec![
+            ("casper/minimal.squashfs", "base"),
+            ("casper/minimal.standard.squashfs", "overlay"),
+            ("casper/minimal.standard.live.squashfs", "live"),
+            ("casper/minimal.en.squashfs", "locale"),
+            ("casper/minimal.standard.en.squashfs", "locale"),
+        ]
+    );
+
+    let default = plan(&mut image).expect("plan default source");
+    assert_eq!(default.source.as_deref(), Some("desktop-minimal"));
+    assert_eq!(
+        default
+            .members
+            .iter()
+            .map(|member| member.path.as_str())
+            .collect::<Vec<_>>(),
+        vec!["casper/minimal.squashfs", "casper/minimal.en.squashfs"]
+    );
+
+    assert!(plan_with_source(&mut image, Some("missing")).is_err());
 }

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use isolith::{IsoImage, SessionSelection, clean_path, ext4, inspect, plan, squashfs};
+use isolith::{IsoImage, SessionSelection, clean_path, ext4, inspect, plan_with_source, squashfs};
 
 #[derive(Parser)]
 #[command(
@@ -42,6 +42,10 @@ enum Command {
         image: PathBuf,
         #[arg(long)]
         json: bool,
+        /// Install source id from casper/install-sources.yaml (for example
+        /// ubuntu-desktop or ubuntu-desktop-minimal).
+        #[arg(long)]
+        source: Option<String>,
     },
     /// Extract one file or a directory subtree from the ISO.
     Extract {
@@ -79,6 +83,9 @@ enum Command {
         /// Emit periodic byte counts on stderr while extracting.
         #[arg(long)]
         progress: bool,
+        /// Install source id from casper/install-sources.yaml.
+        #[arg(long)]
+        source: Option<String>,
     },
 }
 
@@ -159,9 +166,13 @@ fn run() -> Result<()> {
                 }
             }
         }
-        Command::Plan { image, json } => {
+        Command::Plan {
+            image,
+            json,
+            source,
+        } => {
             let mut image = IsoImage::open_with_sessions(image, sessions)?;
-            let plan = plan(&mut image)?;
+            let plan = plan_with_source(&mut image, source.as_deref())?;
             if json {
                 print_json(&plan)?;
             } else {
@@ -262,9 +273,10 @@ fn run() -> Result<()> {
             force,
             force_arch,
             progress,
+            source,
         } => {
             let mut image = IsoImage::open_with_sessions(image, sessions)?;
-            let plan = plan(&mut image)?;
+            let plan = plan_with_source(&mut image, source.as_deref())?;
             if dry_run {
                 print_plan(&plan);
                 return Ok(());
@@ -275,7 +287,7 @@ fn run() -> Result<()> {
             if plan.members.iter().any(|member| {
                 !matches!(
                     member.role.as_str(),
-                    "base" | "overlay" | "locale" | "nested" | "disk-image"
+                    "base" | "overlay" | "live" | "locale" | "nested" | "disk-image"
                 )
             }) {
                 bail!("the image contains a rootfs role that isolith cannot materialize yet");

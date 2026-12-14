@@ -38,6 +38,7 @@ isolith ls image.iso --json
 
 isolith plan image.iso
 isolith plan image.iso --json
+isolith plan image.iso --source ubuntu-desktop
 
 isolith extract image.iso --path casper/minimal.squashfs --out root.squashfs
 isolith extract image.iso --path .disk/info --out -
@@ -55,7 +56,11 @@ isolith install image.iso --out rootfs --progress
 ```
 
 `--progress` prints extracted byte counts on stderr once per second, for
-front-ends that show a progress bar during a long extraction.
+front-ends that show a progress bar during a long extraction. Both `plan` and
+`install` accept `--source <id>` to pick a casper install source; without it
+the ISO's default source is used. Ubuntu 26.04 desktop ISOs ship a minimized
+default source and a full desktop source, so apps should list the sources and
+choose explicitly.
 
 Use `--session all|active|N` to choose how multi-session images are merged.
 `all` is the default; `active` shows only the final session.

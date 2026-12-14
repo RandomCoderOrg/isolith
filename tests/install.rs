@@ -30,3 +30,31 @@ fn installs_nested_fedora_and_opensuse_fixtures() {
         );
     }
 }
+
+#[test]
+fn installs_full_layered_source_with_live_and_locale_layers() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let status = Command::new(env!("CARGO_BIN_EXE_isolith"))
+        .arg("install")
+        .arg(fixture("layered-install.iso"))
+        .arg("--out")
+        .arg(temp.path())
+        .arg("--source")
+        .arg("desktop-full")
+        .arg("--force-arch")
+        .status()
+        .expect("run isolith");
+    assert!(status.success(), "layered install failed");
+    assert_eq!(
+        std::fs::read(temp.path().join("etc/base.txt")).unwrap(),
+        b"minimal base\n"
+    );
+    assert!(temp.path().join("usr/bin/gnome-shell").is_file());
+    assert!(temp.path().join("etc/live.txt").is_file());
+    assert!(temp.path().join("usr/share/locale/en.txt").is_file());
+    assert!(
+        temp.path()
+            .join("usr/share/locale/standard-en.txt")
+            .is_file()
+    );
+}

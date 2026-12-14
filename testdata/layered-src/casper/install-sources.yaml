@@ -1,0 +1,16 @@
+version: 2
+sources:
+- default: true
+  id: desktop-minimal
+  name:
+    en: Test Desktop (minimized)
+  path: minimal.squashfs
+  size: 1000
+  type: fsimage-layered
+- default: false
+  id: desktop-full
+  name:
+    en: Test Desktop
+  path: minimal.standard.squashfs
+  size: 2000
+  type: fsimage-layered

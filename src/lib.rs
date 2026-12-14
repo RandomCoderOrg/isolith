@@ -11,4 +11,4 @@ pub mod squashfs;
 
 pub use image::{Entry, ExtractStats, FoundEntry, IsoImage, SessionSelection, clean_path};
 pub use inspect::{InspectReport, RootfsCandidate, VolumeInfo, inspect};
-pub use plan::{Plan, PlanMember, plan};
+pub use plan::{Plan, PlanMember, plan, plan_with_source};

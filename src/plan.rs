@@ -1,6 +1,6 @@
 //! Turn an inspected image into an ordered rootfs extraction plan.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -22,11 +22,17 @@ pub struct Plan {
     pub distro: Option<String>,
     pub release: Option<String>,
     pub members: Vec<PlanMember>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     pub install_sources: Option<Value>,
     pub notes: Vec<String>,
 }
 
 pub fn plan(image: &mut IsoImage) -> Result<Plan> {
+    plan_with_source(image, None)
+}
+
+pub fn plan_with_source(image: &mut IsoImage, source: Option<&str>) -> Result<Plan> {
     let report = inspect(image)?;
     let sizes = report
         .rootfs_candidates
@@ -42,6 +48,7 @@ pub fn plan(image: &mut IsoImage) -> Result<Plan> {
     };
 
     let (distro, release) = describe(report.image_info.as_deref());
+    let mut selected_source = None;
     let (layout, mut members, mut notes) = if report.install_sources.is_some() {
         ("casper-layered".to_string(), Vec::new(), Vec::new())
     } else if find("casper/filesystem.squashfs").is_some() {
@@ -103,10 +110,15 @@ pub fn plan(image: &mut IsoImage) -> Result<Plan> {
 
     if layout == "casper-layered" {
         if let Some(sources) = report.install_sources.as_ref() {
-            members = casper_members(sources, &sizes, &mut notes);
+            let (selected, source_id) = casper_members(sources, &sizes, &mut notes, source)?;
+            members = selected;
+            selected_source = Some(source_id);
         } else {
             notes.push("install-sources.yaml could not be parsed".into());
         }
+    }
+    if source.is_some() && selected_source.is_none() {
+        anyhow::bail!("this image has no install sources to select");
     }
 
     if report.architecture == "x86_64" || report.architecture == "x86" {
@@ -126,6 +138,7 @@ pub fn plan(image: &mut IsoImage) -> Result<Plan> {
         distro,
         release,
         members,
+        source: selected_source,
         install_sources: report.install_sources,
         notes,
     })
@@ -135,65 +148,76 @@ fn casper_members(
     sources: &Value,
     sizes: &std::collections::HashMap<String, u64>,
     notes: &mut Vec<String>,
-) -> Vec<PlanMember> {
+    requested: Option<&str>,
+) -> Result<(Vec<PlanMember>, String)> {
     let Some(sources) = sources.get("sources").and_then(Value::as_array) else {
-        notes.push("install-sources.yaml has no sources list".into());
-        return Vec::new();
+        anyhow::bail!("install-sources.yaml has no sources list");
     };
-    let selected = sources
-        .iter()
-        .find(|source| source.get("default").and_then(Value::as_bool) == Some(true))
-        .or_else(|| sources.first());
-    let Some(selected) = selected else {
-        notes.push("install-sources.yaml has no selectable source".into());
-        return Vec::new();
+    let selected = if let Some(requested) = requested {
+        sources
+            .iter()
+            .find(|source| source.get("id").and_then(Value::as_str) == Some(requested))
+            .with_context(|| {
+                format!(
+                    "install source {requested:?} was not found; available: {}",
+                    source_ids(sources)
+                )
+            })?
+    } else {
+        sources
+            .iter()
+            .find(|source| source.get("default").and_then(Value::as_bool) == Some(true))
+            .or_else(|| sources.first())
+            .context("install-sources.yaml has no selectable source")?
     };
+    let source_id = selected
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("default")
+        .to_string();
     let Some(path) = selected.get("path").and_then(Value::as_str) else {
-        notes.push("selected install source has no path".into());
-        return Vec::new();
+        anyhow::bail!("selected install source has no path");
     };
     let path = format!("casper/{path}");
+    let Some(file) = path.strip_prefix("casper/") else {
+        anyhow::bail!("install source path {path:?} is not under casper/");
+    };
+    let stem = file.strip_suffix(".squashfs").unwrap_or(file);
+    // Layer names build on the first component: minimal.squashfs is the base
+    // for minimal.standard.squashfs and minimal.standard.live.squashfs.
+    let base_stem = stem.split('.').next().unwrap_or(stem);
+    let base_path = format!("casper/{base_stem}.squashfs");
+
     let mut members = Vec::new();
-
-    // Ubuntu 26.04+ layered images build on minimal.squashfs.
-    if let Some(size) = sizes.get("casper/minimal.squashfs").copied() {
-        if path != "casper/minimal.squashfs" {
-            members.push(PlanMember {
-                path: "casper/minimal.squashfs".into(),
-                size,
-                role: "base".into(),
-            });
-        }
-    }
-
+    let mut seen = std::collections::HashSet::new();
+    push_layer(&mut members, &mut seen, sizes, &base_path, "base");
     if let Some(size) = sizes.get(&path.to_ascii_lowercase()).copied() {
-        members.push(PlanMember {
-            path: path.clone(),
-            size,
-            role: if members.is_empty() {
-                "base"
-            } else {
-                "overlay"
-            }
-            .into(),
-        });
+        let role = if members.is_empty() {
+            "base"
+        } else {
+            "overlay"
+        };
+        push_layer_with_size(&mut members, &mut seen, &path, role, size);
     } else {
-        notes.push(format!("selected source {path} is missing from the image"));
+        anyhow::bail!("selected source {path} is missing from the image");
     }
 
-    // Locale layer, matching casper's layered naming (for example
-    // minimal.en.squashfs or minimal.standard.en.squashfs).
-    if let Some(stem) = path.strip_suffix(".squashfs") {
-        for locale in ["en", "no-languages"] {
-            let candidate = format!("{stem}.{locale}.squashfs");
-            if let Some(size) = sizes.get(&candidate.to_ascii_lowercase()).copied() {
-                members.push(PlanMember {
-                    path: candidate,
-                    size,
-                    role: "locale".into(),
-                });
-                break;
-            }
+    // The live layer adds the live-session tooling on top of the standard
+    // desktop packages. It is optional for older images.
+    let live = format!("casper/{stem}.live.squashfs");
+    push_layer(&mut members, &mut seen, sizes, &live, "live");
+
+    // Language layers exist for both the base and the flavor stem. Apply the
+    // base language layer first, then the flavor's, so the most specific
+    // whiteouts win.
+    for locale in ["en", "no-languages"] {
+        let mut added = false;
+        let base_locale = format!("casper/{base_stem}.{locale}.squashfs");
+        added |= push_layer(&mut members, &mut seen, sizes, &base_locale, "locale");
+        let flavor_locale = format!("casper/{stem}.{locale}.squashfs");
+        added |= push_layer(&mut members, &mut seen, sizes, &flavor_locale, "locale");
+        if added {
+            break;
         }
     }
 
@@ -201,10 +225,49 @@ fn casper_members(
         .get("name")
         .and_then(|name| name.get("en"))
         .and_then(Value::as_str)
-        .or_else(|| selected.get("id").and_then(Value::as_str))
+        .or(Some(source_id.as_str()))
         .unwrap_or("selected");
     notes.push(format!("selected install source: {name}"));
-    members
+    Ok((members, source_id))
+}
+
+fn push_layer(
+    members: &mut Vec<PlanMember>,
+    seen: &mut std::collections::HashSet<String>,
+    sizes: &std::collections::HashMap<String, u64>,
+    path: &str,
+    role: &str,
+) -> bool {
+    let Some(size) = sizes.get(&path.to_ascii_lowercase()).copied() else {
+        return false;
+    };
+    push_layer_with_size(members, seen, path, role, size)
+}
+
+fn push_layer_with_size(
+    members: &mut Vec<PlanMember>,
+    seen: &mut std::collections::HashSet<String>,
+    path: &str,
+    role: &str,
+    size: u64,
+) -> bool {
+    if !seen.insert(path.to_ascii_lowercase()) {
+        return false;
+    }
+    members.push(PlanMember {
+        path: path.to_string(),
+        size,
+        role: role.to_string(),
+    });
+    true
+}
+
+fn source_ids(sources: &[Value]) -> String {
+    sources
+        .iter()
+        .filter_map(|source| source.get("id").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn member(path: &str, role: &str, sizes: &std::collections::HashMap<String, u64>) -> PlanMember {
